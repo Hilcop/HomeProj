@@ -4,19 +4,198 @@
   <meta charset="utf-8" />
   <title>GIS practice</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <style>
-    #map { height: 90vh; }
+    html, body { height: 100%; margin: 0; font-family: sans-serif; }
+    #map { height: 100%; }
+    #panel { position: fixed; top: 10px; right: 10px; z-index: 1000; width: 260px;
+             background: #fff; padding: 12px; border-radius: 6px;
+             box-shadow: 0 2px 8px rgba(0,0,0,.3); display: none; }
+    #panel label { display: block; margin-top: 8px; font-size: 13px; }
+    #panel input, #panel textarea, #panel select { width: 100%; box-sizing: border-box; }
+    #panel .btns { margin-top: 12px; display: flex; gap: 8px; }
+    #msg { position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%);
+           z-index: 1000; padding: 8px 14px; border-radius: 6px; color: #fff; display: none; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+
+  <div id="panel">
+    <b id="panelTitle"></b>
+    <label>Код <input id="f_code" maxlength="50" /></label>
+    <label>Название <input id="f_name" maxlength="200" /></label>
+    <label>Категория
+      <select id="f_category">
+        <option>Образование</option>
+        <option>Транспорт</option>
+        <option>Территории</option>
+        <option>Другое</option>
+      </select>
+    </label>
+    <label>Описание <textarea id="f_description" rows="3"></textarea></label>
+    <div class="btns">
+      <button onclick="saveForm()">Сохранить</button>
+      <button onclick="closeForm()">Отмена</button>
+    </div>
+  </div>
+
+  <div id="msg"></div>
+
   <script>
     const map = L.map('map').setView([54.9885, 73.3242], 12);
-
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors'
     }).addTo(map);
+
+    const drawnItems = new L.FeatureGroup().addTo(map);
+
+    map.addControl(new L.Control.Draw({
+      edit: { featureGroup: drawnItems, remove: false },
+      draw: {
+        polyline: true,
+        polygon: { showArea: false },   // обход бага Leaflet.draw с площадью
+        marker: true,
+        rectangle: false, circle: false, circlemarker: false
+      }
+    }));
+
+    let pendingGeometry = null;  // геометрия нового объекта
+    let editingObj = null;       // объект, у которого правим атрибуты
+
+    // ---------- вспомогательное ----------
+    function showMsg(text, ok = true) {
+      const el = document.getElementById('msg');
+      el.textContent = text;
+      el.style.background = ok ? '#2e7d32' : '#c62828';
+      el.style.display = 'block';
+      setTimeout(() => el.style.display = 'none', 4000);
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function api(url, method = 'GET', body) {
+      const res = await fetch(url, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined
+      });
+      if (res.status === 204) return null;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error ?? `Ошибка сервера (${res.status})`);
+      return data;
+    }
+
+    const findLayer = id => drawnItems.getLayers().find(l => l.objData.id === id);
+
+    // ---------- загрузка и показ ----------
+    function popupHtml(o) {
+      return `<b>${esc(o.name)}</b><br>
+        Код: ${esc(o.code)}<br>
+        Категория: ${esc(o.category)}<br>
+        ${o.description ? esc(o.description) + '<br>' : ''}
+        <button onclick="startEdit(${o.id})">Изменить</button>
+        <button onclick="removeObject(${o.id})">Удалить</button>`;
+    }
+
+    async function loadObjects() {
+      try {
+        const items = await api('/api/objects');
+        drawnItems.clearLayers();
+        items.forEach(o => {
+          const layer = L.geoJSON(o.geometry).getLayers()[0];
+          layer.objData = o;
+          layer.bindPopup(() => popupHtml(layer.objData));
+          drawnItems.addLayer(layer);
+        });
+      } catch (e) {
+        showMsg('Не удалось загрузить объекты: ' + e.message, false);
+      }
+    }
+
+    // ---------- форма ----------
+    function openForm(obj) {
+      editingObj = obj;
+      document.getElementById('panelTitle').textContent =
+        obj ? 'Редактирование объекта' : 'Новый объект';
+      f_code.value = obj?.code ?? '';
+      f_name.value = obj?.name ?? '';
+      f_category.value = obj?.category ?? 'Образование';
+      f_description.value = obj?.description ?? '';
+      document.getElementById('panel').style.display = 'block';
+    }
+
+    function closeForm() {
+      document.getElementById('panel').style.display = 'none';
+      pendingGeometry = null;
+      editingObj = null;
+    }
+
+    async function saveForm() {
+      const body = {
+        code: f_code.value.trim(),
+        name: f_name.value.trim(),
+        category: f_category.value,
+        description: f_description.value.trim() || null,
+        geometry: editingObj ? editingObj.geometry : pendingGeometry
+      };
+      try {
+        if (editingObj) await api(`/api/objects/${editingObj.id}`, 'PUT', body);
+        else await api('/api/objects', 'POST', body);
+        closeForm();
+        showMsg('Сохранено');
+        await loadObjects();
+      } catch (e) {
+        showMsg('Не сохранено: ' + e.message, false);
+      }
+    }
+
+    // ---------- действия ----------
+    function startEdit(id) {
+      map.closePopup();
+      openForm(findLayer(id).objData);
+    }
+
+    async function removeObject(id) {
+      const o = findLayer(id).objData;
+      if (!confirm(`Удалить объект «${o.name}» (${o.code})?`)) return;
+      try {
+        await api(`/api/objects/${id}`, 'DELETE');
+        map.closePopup();
+        showMsg('Удалено');
+        await loadObjects();
+      } catch (e) {
+        showMsg('Не удалено: ' + e.message, false);
+      }
+    }
+
+    // нарисовали новую фигуру -> открываем форму атрибутов
+    map.on(L.Draw.Event.CREATED, e => {
+      pendingGeometry = e.layer.toGeoJSON().geometry;
+      openForm(null);
+    });
+
+    // изменили геометрию существующих -> сохраняем
+    map.on(L.Draw.Event.EDITED, async e => {
+      for (const layer of e.layers.getLayers()) {
+        const o = layer.objData;
+        try {
+          await api(`/api/objects/${o.id}`, 'PUT',
+            { ...o, geometry: layer.toGeoJSON().geometry });
+          showMsg('Геометрия сохранена');
+        } catch (err) {
+          showMsg('Геометрия не сохранена: ' + err.message, false);
+        }
+      }
+      await loadObjects();
+    });
+
+    loadObjects();
   </script>
 </body>
 </html>
