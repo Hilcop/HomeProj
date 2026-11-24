@@ -10,12 +10,16 @@
   <style>
     html, body { height: 100%; margin: 0; font-family: sans-serif; }
     #map { height: 100%; }
-    #panel { position: fixed; top: 10px; right: 10px; z-index: 1000; width: 260px;
-             background: #fff; padding: 12px; border-radius: 6px;
-             box-shadow: 0 2px 8px rgba(0,0,0,.3); display: none; }
-    #panel label { display: block; margin-top: 8px; font-size: 13px; }
-    #panel input, #panel textarea, #panel select { width: 100%; box-sizing: border-box; }
-    #panel .btns { margin-top: 12px; display: flex; gap: 8px; }
+    .box { position: fixed; z-index: 1000; background: #fff; padding: 12px;
+           border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+    #panel { top: 10px; right: 10px; width: 260px; display: none; }
+    #filters { bottom: 30px; left: 10px; width: 230px; font-size: 13px; }
+    .box label { display: block; margin-top: 8px; font-size: 13px; }
+    .box input[type=text], .box textarea, .box select { width: 100%; box-sizing: border-box; }
+    .btns { margin-top: 12px; display: flex; gap: 8px; }
+    .layer-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+    #count { margin-top: 8px; color: #555; }
     #msg { position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%);
            z-index: 1000; padding: 8px 14px; border-radius: 6px; color: #fff; display: none; }
   </style>
@@ -23,18 +27,35 @@
 <body>
   <div id="map"></div>
 
-  <div id="panel">
-    <b id="panelTitle"></b>
-    <label>Код <input id="f_code" maxlength="50" /></label>
-    <label>Название <input id="f_name" maxlength="200" /></label>
+  <!-- Панель поиска, фильтров и слоёв -->
+  <div id="filters" class="box">
+    <b>Поиск и фильтры</b>
+    <label>Название или код
+      <input type="text" id="s_q" placeholder="Например, ZONE-005" />
+    </label>
     <label>Категория
-      <select id="f_category">
-        <option>Образование</option>
-        <option>Транспорт</option>
-        <option>Территории</option>
-        <option>Другое</option>
+      <select id="s_cat"></select>
+    </label>
+    <label>Тип геометрии
+      <select id="s_type">
+        <option value="">Все</option>
+        <option value="point">Точки</option>
+        <option value="line">Линии</option>
+        <option value="polygon">Полигоны</option>
       </select>
     </label>
+    <label>Слои</label>
+    <div id="layerList"></div>
+    <div id="count"></div>
+    <div class="btns"><button onclick="resetFilters()">Сбросить</button></div>
+  </div>
+
+  <!-- Форма создания и редактирования -->
+  <div id="panel" class="box">
+    <b id="panelTitle"></b>
+    <label>Код <input type="text" id="f_code" maxlength="50" /></label>
+    <label>Название <input type="text" id="f_name" maxlength="200" /></label>
+    <label>Категория <select id="f_category"></select></label>
     <label>Описание <textarea id="f_description" rows="3"></textarea></label>
     <div class="btns">
       <button onclick="saveForm()">Сохранить</button>
@@ -45,6 +66,21 @@
   <div id="msg"></div>
 
   <script>
+    // ---------- настройки ----------
+    // Категории и цвета: слои на карте делятся по категориям
+    const CATEGORIES = ['Образование', 'Транспорт', 'Территории', 'Другое'];
+    const COLORS = {
+      'Образование': '#1976d2', 'Транспорт': '#e65100',
+      'Территории': '#2e7d32', 'Другое': '#6a1b9a'
+    };
+    const TYPE_NAMES = {
+      Point: 'Точка', MultiPoint: 'Точки',
+      LineString: 'Линия', MultiLineString: 'Линии',
+      Polygon: 'Полигон', MultiPolygon: 'Полигоны'
+    };
+    const hiddenLayers = new Set();   // категории, выключенные галочкой
+
+    // ---------- карта ----------
     const map = L.map('map').setView([54.9885, 73.3242], 12);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors'
@@ -56,14 +92,14 @@
       edit: { featureGroup: drawnItems, remove: false },
       draw: {
         polyline: true,
-        polygon: { showArea: false },   // обход бага Leaflet.draw с площадью
+        polygon: { showArea: false },
         marker: true,
         rectangle: false, circle: false, circlemarker: false
       }
     }));
 
-    let pendingGeometry = null;  // геометрия нового объекта
-    let editingObj = null;       // объект, у которого правим атрибуты
+    let pendingGeometry = null;
+    let editingObj = null;
 
     // ---------- вспомогательное ----------
     function showMsg(text, ok = true) {
@@ -77,6 +113,13 @@
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // Сервер может отдать дату без 'Z' (SQLite), тогда считаем её UTC
+    function fmtDate(d) {
+      if (!d) return '—';
+      const s = /Z|[+-]\d\d:\d\d$/.test(d) ? d : d + 'Z';
+      return new Date(s).toLocaleString('ru-RU');
     }
 
     async function api(url, method = 'GET', body) {
@@ -93,29 +136,95 @@
 
     const findLayer = id => drawnItems.getLayers().find(l => l.objData.id === id);
 
+    // ---------- списки категорий (форма, фильтр, слои) ----------
+    function fillSelect(select, withAll) {
+      select.innerHTML = (withAll ? '<option value="">Все</option>' : '') +
+        CATEGORIES.map(c => `<option>${esc(c)}</option>`).join('');
+    }
+    fillSelect(document.getElementById('s_cat'), true);
+    fillSelect(document.getElementById('f_category'), false);
+
+    document.getElementById('layerList').innerHTML = CATEGORIES.map(c => `
+      <label class="layer-row">
+        <input type="checkbox" checked data-cat="${esc(c)}" onchange="toggleLayer(this)" />
+        <span class="dot" style="background:${COLORS[c]}"></span>${esc(c)}
+      </label>`).join('');
+
     // ---------- загрузка и показ ----------
     function popupHtml(o) {
+      const type = TYPE_NAMES[o.geometry?.type] ?? o.geometry?.type ?? '—';
       return `<b>${esc(o.name)}</b><br>
         Код: ${esc(o.code)}<br>
         Категория: ${esc(o.category)}<br>
-        ${o.description ? esc(o.description) + '<br>' : ''}
+        Тип: ${esc(type)}<br>
+        ${o.description ? 'Описание: ' + esc(o.description) + '<br>' : ''}
+        <small>Создан: ${fmtDate(o.createdAt)}<br>
+        Изменён: ${fmtDate(o.updatedAt)}</small><br>
         <button onclick="startEdit(${o.id})">Изменить</button>
         <button onclick="removeObject(${o.id})">Удалить</button>`;
     }
 
-    async function loadObjects() {
+    function buildQuery() {
+      const p = new URLSearchParams();
+      const q = s_q.value.trim();
+      if (q) p.set('q', q);
+      if (s_cat.value) p.set('category', s_cat.value);
+      if (s_type.value) p.set('type', s_type.value);
+      return p.toString();
+    }
+
+    async function loadObjects(fit = false) {
       try {
-        const items = await api('/api/objects');
+        const qs = buildQuery();
+        const items = await api('/api/objects' + (qs ? '?' + qs : ''));
         drawnItems.clearLayers();
-        items.forEach(o => {
-          const layer = L.geoJSON(o.geometry).getLayers()[0];
+
+        // Выключенные слои просто не рисуем
+        const visible = items.filter(o => !hiddenLayers.has(o.category));
+        visible.forEach(o => {
+          const color = COLORS[o.category] ?? '#3388ff';
+          const layer = L.geoJSON(o.geometry, { style: () => ({ color }) }).getLayers()[0];
           layer.objData = o;
           layer.bindPopup(() => popupHtml(layer.objData));
           drawnItems.addLayer(layer);
         });
+
+        document.getElementById('count').textContent =
+          `Показано объектов: ${visible.length}` +
+          (visible.length !== items.length ? ` из ${items.length}` : '');
+
+        // После поиска и фильтрации подгоняем карту под найденное
+        if (fit && visible.length > 0) {
+          map.fitBounds(drawnItems.getBounds(), { maxZoom: 16, padding: [30, 30] });
+        }
       } catch (e) {
         showMsg('Не удалось загрузить объекты: ' + e.message, false);
       }
+    }
+
+    // ---------- фильтры и слои ----------
+    let searchTimer;
+    s_q.addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadObjects(true), 300);   // чтобы не слать запрос на каждую букву
+    });
+    s_cat.addEventListener('change', () => loadObjects(true));
+    s_type.addEventListener('change', () => loadObjects(true));
+
+    function toggleLayer(checkbox) {
+      const cat = checkbox.dataset.cat;
+      if (checkbox.checked) hiddenLayers.delete(cat);
+      else hiddenLayers.add(cat);
+      loadObjects();
+    }
+
+    function resetFilters() {
+      s_q.value = '';
+      s_cat.value = '';
+      s_type.value = '';
+      hiddenLayers.clear();
+      document.querySelectorAll('#layerList input').forEach(cb => cb.checked = true);
+      loadObjects(true);
     }
 
     // ---------- форма ----------
@@ -125,7 +234,7 @@
         obj ? 'Редактирование объекта' : 'Новый объект';
       f_code.value = obj?.code ?? '';
       f_name.value = obj?.name ?? '';
-      f_category.value = obj?.category ?? 'Образование';
+      f_category.value = obj?.category ?? CATEGORIES[0];
       f_description.value = obj?.description ?? '';
       document.getElementById('panel').style.display = 'block';
     }
@@ -174,13 +283,11 @@
       }
     }
 
-    // нарисовали новую фигуру -> открываем форму атрибутов
     map.on(L.Draw.Event.CREATED, e => {
       pendingGeometry = e.layer.toGeoJSON().geometry;
       openForm(null);
     });
 
-    // изменили геометрию существующих -> сохраняем
     map.on(L.Draw.Event.EDITED, async e => {
       for (const layer of e.layers.getLayers()) {
         const o = layer.objData;

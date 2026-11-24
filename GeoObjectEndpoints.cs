@@ -12,10 +12,25 @@ public static class GeoObjectEndpoints
     {
         var g = app.MapGroup("/api/objects");
 
-        g.MapGet("/", async (AppDbContext db) =>
+        g.MapGet("/", async (AppDbContext db, string? q, string? category, string? type) =>
         {
             var list = await db.GeoObjects.AsNoTracking().OrderBy(o => o.Id).ToListAsync();
-            return list.Select(ToDto);
+            IEnumerable<GeoObject> res = list;
+
+            // Поиск по названию или коду без учёта регистра
+            var text = q?.Trim();
+            if (!string.IsNullOrEmpty(text))
+                res = res.Where(o =>
+                    o.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                    o.Code.Contains(text, StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(category))
+                res = res.Where(o => o.Category == category);
+
+            if (!string.IsNullOrWhiteSpace(type))
+                res = res.Where(o => GeometryKind(o.Geometry) == type.ToLowerInvariant());
+
+            return res.Select(ToDto);
         });
 
         g.MapGet("/{id:int}", async (int id, AppDbContext db) =>
@@ -79,6 +94,13 @@ public static class GeoObjectEndpoints
             return Results.NoContent();
         });
     }
+    static string GeometryKind(Geometry g) => g.GeometryType switch
+    {
+        "Point" or "MultiPoint" => "point",
+        "LineString" or "LinearRing" or "MultiLineString" => "line",
+        "Polygon" or "MultiPolygon" => "polygon",
+        _ => "other"
+    };
 
     static string? Validate(GeoObjectDto dto, out Geometry? geometry)
     {
