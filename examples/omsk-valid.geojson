@@ -1,0 +1,45 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3650, 54.9850] },
+      "properties": { "code": "SCH-001", "name": "Школа №1 (условная)", "category": "Образование", "description": "Учебный пример" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3900, 54.9700] },
+      "properties": { "code": "SCH-002", "name": "Гимназия (условная)", "category": "Образование" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3700, 54.9890] },
+      "properties": { "code": "BUS-001", "name": "Остановка «Площадь Ленина»", "category": "Транспорт" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3300, 54.9600] },
+      "properties": { "code": "BUS-002", "name": "Остановка «Телецентр»", "category": "Транспорт" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "LineString", "coordinates": [[73.3640, 54.9880], [73.3700, 54.9890], [73.3780, 54.9900]] },
+      "properties": { "code": "ROAD-001", "name": "Участок улицы Ленина", "category": "Транспорт" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "LineString", "coordinates": [[73.3560, 54.9930], [73.3640, 54.9950], [73.3720, 54.9960]] },
+      "properties": { "code": "PATH-001", "name": "Пешеходный маршрут вдоль набережной", "category": "Другое" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Polygon", "coordinates": [[[73.360, 54.980], [73.380, 54.980], [73.380, 54.992], [73.360, 54.992], [73.360, 54.980]]] },
+      "properties": { "code": "ZONE-001", "name": "Территория проектирования №1", "category": "Территории" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Polygon", "coordinates": [[[73.340, 54.960], [73.355, 54.960], [73.355, 54.970], [73.340, 54.970], [73.340, 54.960]]] },
+      "properties": { "code": "ZONE-002", "name": "Условная зона отдыха", "category": "Территории", "description": "Учебный пример" }
+    }
+  ]
+}

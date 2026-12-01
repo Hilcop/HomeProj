@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <title>GIS practice</title>
+  <title>Пространственные объекты</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -10,26 +10,73 @@
   <style>
     html, body { height: 100%; margin: 0; font-family: sans-serif; }
     #map { height: 100%; }
-    .box { position: fixed; z-index: 1000; background: #fff; padding: 12px;
-           border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
-    #panel { top: 10px; right: 10px; width: 260px; display: none; }
-    #filters { bottom: 30px; left: 10px; width: 230px; font-size: 13px; }
-    .box label { display: block; margin-top: 8px; font-size: 13px; }
-    .box input[type=text], .box textarea, .box select { width: 100%; box-sizing: border-box; }
-    .btns { margin-top: 12px; display: flex; gap: 8px; }
+
+    /* Панель поиска и фильтров */
+    #filters { position: fixed; z-index: 1000; bottom: 30px; left: 10px; width: 230px;
+               background: #fff; padding: 12px; border-radius: 6px; font-size: 13px;
+               box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+    #filters label { display: block; margin-top: 8px; }
+    #filters input[type=text], #filters select { width: 100%; box-sizing: border-box; }
     .layer-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
     .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
     #count { margin-top: 8px; color: #555; }
+    .btns { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
+
+    /* Кнопка открытия панели поиска и фильтров */
+    #filtersToggle { position: fixed; z-index: 1000; bottom: 30px; left: 10px;
+                     width: 44px; height: 44px; border-radius: 50%; border: none;
+                     background: #fff; font-size: 20px; cursor: pointer;
+                     box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+    /* Красная точка на кнопке: фильтр или поиск включён, хотя панель скрыта */
+    #filtersToggle .badge { position: absolute; top: 4px; right: 4px; width: 11px; height: 11px;
+                            border-radius: 50%; background: #c62828; border: 2px solid #fff;
+                            display: none; }
+    #filters:not(.open) { display: none; }
+    .filters-head { display: flex; justify-content: space-between; align-items: center; }
+    .filters-head button { border: none; background: none; font-size: 16px; cursor: pointer; }
+
+    /* Модальное окно: <dialog> сам центрируется и затемняет фон */
+    dialog { border: none; border-radius: 8px; padding: 20px; width: 340px;
+             box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    dialog h3 { margin: 0 0 6px; }
+    #impList { max-height: 260px; overflow: auto; margin: 10px 0 0; padding-left: 20px; font-size: 13px; }
+    .danger { background: #c62828; color: #fff; border: 1px solid #c62828; border-radius: 4px; padding: 3px 10px; }
+    dialog label { display: block; margin-top: 10px; font-size: 13px; }
+    dialog input, dialog textarea, dialog select { width: 100%; box-sizing: border-box;
+             margin-top: 3px; padding: 6px; font: inherit; }
+
     #msg { position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%);
-           z-index: 1000; padding: 8px 14px; border-radius: 6px; color: #fff; display: none; }
+           z-index: 10000; padding: 8px 14px; border-radius: 6px; color: #fff; display: none; }
+
+    /* Значки точек: цветная «капля» со значком внутри */
+    .pin { background: none; border: none; }
+    .pin-body { box-sizing: border-box; width: 32px; height: 32px;
+                border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+                border: 2px solid #fff; box-shadow: 0 2px 5px rgba(0,0,0,.45);
+                display: flex; align-items: center; justify-content: center; }
+    .pin-body span { transform: rotate(45deg); font-size: 15px; line-height: 1; }
+
+    /* Вершины линий и полигонов при рисовании и редактировании: круглые точки */
+    .leaflet-editing-icon, .vertex-dot {
+      box-sizing: border-box; border-radius: 50%;
+      background: #fff; border: 3px solid #1976d2;
+      box-shadow: 0 1px 4px rgba(0,0,0,.5);
+    }
   </style>
 </head>
 <body>
   <div id="map"></div>
 
-  <!-- Панель поиска, фильтров и слоёв -->
-  <div id="filters" class="box">
-    <b>Поиск и фильтры</b>
+  <!-- Кнопка, которая открывает панель поиска и фильтров -->
+  <button id="filtersToggle" title="Поиск и фильтры" onclick="toggleFilters(true)">...<span class="badge"></span></button>
+
+  <!-- Панель поиска, фильтров и слоёв (скрыта, пока не нажата кнопка) -->
+  <div id="filters">
+    <div class="filters-head">
+      <b>Поиск и фильтры</b>
+      <button onclick="toggleFilters(false)" title="Скрыть">✕</button>
+    </div>
     <label>Название или код
       <input type="text" id="s_q" placeholder="Например, ZONE-005" />
     </label>
@@ -47,53 +94,186 @@
     <label>Слои</label>
     <div id="layerList"></div>
     <div id="count"></div>
-    <div class="btns"><button onclick="resetFilters()">Сбросить</button></div>
+    <div class="btns" style="justify-content:flex-start">
+      <button onclick="resetFilters()">Сбросить</button>
+    </div>
+    <hr style="margin:12px 0 8px">
+    <b>Импорт/Экспорт</b>
+    <div class="btns" style="justify-content:flex-start; flex-wrap:wrap; margin-top:8px">
+      <button onclick="exportGeoJson(false)" title="Выгрузить все объекты">Экспорт: все</button>
+      <button onclick="exportGeoJson(true)" title="Выгрузить объекты, отобранные поиском и фильтрами">Экспорт: по фильтрам</button>
+      <button onclick="impFile.click()" title="Загрузить объекты из файла GeoJSON">Импорт</button>
+    </div>
+    <input type="file" id="impFile" accept=".geojson,.json" hidden onchange="importFile(this)" />
   </div>
 
-  <!-- Форма создания и редактирования -->
-  <div id="panel" class="box">
-    <b id="panelTitle"></b>
+  <!-- Модальное окно создания и редактирования объекта -->
+  <dialog id="dlg">
+    <h3 id="dlgTitle"></h3>
     <label>Код <input type="text" id="f_code" maxlength="50" /></label>
     <label>Название <input type="text" id="f_name" maxlength="200" /></label>
     <label>Категория <select id="f_category"></select></label>
     <label>Описание <textarea id="f_description" rows="3"></textarea></label>
     <div class="btns">
-      <button onclick="saveForm()">Сохранить</button>
       <button onclick="closeForm()">Отмена</button>
+      <button onclick="saveForm()"><b>Сохранить</b></button>
     </div>
-  </div>
+  </dialog>
+
+  <!-- Модальное окно подтверждения удаления -->
+  <dialog id="delDlg">
+    <h3>Удаление объекта</h3>
+    <p id="delText" style="margin:8px 0 0"></p>
+    <div class="btns">
+      <button onclick="closeDelete()" autofocus>Отмена</button>
+      <button class="danger" onclick="confirmDelete()">Удалить</button>
+    </div>
+  </dialog>
+
+  <!-- Модальное окно с результатом импорта -->
+  <dialog id="impDlg" style="width:460px">
+    <h3 id="impTitle"></h3>
+    <ul id="impList"></ul>
+    <div class="btns"><button onclick="impDlg.close()"><b>Закрыть</b></button></div>
+  </dialog>
 
   <div id="msg"></div>
 
   <script>
     // ---------- настройки ----------
-    // Категории и цвета: слои на карте делятся по категориям
     const CATEGORIES = ['Образование', 'Транспорт', 'Территории', 'Другое'];
     const COLORS = {
       'Образование': '#1976d2', 'Транспорт': '#e65100',
       'Территории': '#2e7d32', 'Другое': '#6a1b9a'
     };
+    // Значок внутри точки для каждой категории
+    const ICONS = { 'Образование': '', 'Транспорт': '', 'Территории': '', 'Другое': '' };
     const TYPE_NAMES = {
       Point: 'Точка', MultiPoint: 'Точки',
       LineString: 'Линия', MultiLineString: 'Линии',
       Polygon: 'Полигон', MultiPolygon: 'Полигоны'
     };
-    const hiddenLayers = new Set();   // категории, выключенные галочкой
+    const hiddenLayers = new Set();
+
+    // ---------- русский язык для панели рисования ----------
+    L.drawLocal = {
+      draw: {
+        toolbar: {
+          actions: { title: 'Отменить рисование', text: 'Отмена' },
+          finish: { title: 'Завершить рисование', text: 'Завершить' },
+          undo: { title: 'Удалить последнюю точку', text: 'Удалить последнюю точку' },
+          buttons: {
+            polyline: 'Нарисовать линию',
+            polygon: 'Нарисовать полигон',
+            rectangle: 'Нарисовать прямоугольник',
+            circle: 'Нарисовать круг',
+            marker: 'Поставить точку',
+            circlemarker: 'Поставить круговой маркер'
+          }
+        },
+        handlers: {
+          circle: { tooltip: { start: 'Нажмите и тяните, чтобы нарисовать круг' }, radius: 'Радиус' },
+          circlemarker: { tooltip: { start: 'Нажмите на карту, чтобы поставить маркер' } },
+          marker: { tooltip: { start: 'Нажмите на карту, чтобы поставить точку' } },
+          polygon: {
+            tooltip: {
+              start: 'Нажмите, чтобы начать рисовать полигон',
+              cont: 'Нажмите, чтобы продолжить рисование',
+              end: 'Нажмите на первую точку, чтобы замкнуть контур'
+            }
+          },
+          polyline: {
+            error: '<strong>Ошибка:</strong> линии не должны пересекаться!',
+            tooltip: {
+              start: 'Нажмите, чтобы начать линию',
+              cont: 'Нажмите, чтобы продолжить линию',
+              end: 'Нажмите на последнюю точку, чтобы закончить линию'
+            }
+          },
+          rectangle: { tooltip: { start: 'Нажмите и тяните, чтобы нарисовать прямоугольник' } },
+          simpleshape: { tooltip: { end: 'Отпустите кнопку мыши, чтобы закончить рисование' } }
+        }
+      },
+      edit: {
+        toolbar: {
+          actions: {
+            save: { title: 'Сохранить изменения', text: 'Сохранить' },
+            cancel: { title: 'Отменить редактирование, сбросить изменения', text: 'Отмена' },
+            clearAll: { title: 'Удалить все слои', text: 'Удалить все' }
+          },
+          buttons: {
+            edit: 'Изменить геометрию объектов',
+            editDisabled: 'Нет объектов для редактирования',
+            remove: 'Удалить объекты',
+            removeDisabled: 'Нет объектов для удаления'
+          }
+        },
+        handlers: {
+          edit: {
+            tooltip: {
+              text: 'Перетащите маркеры, чтобы изменить геометрию',
+              subtext: 'Нажмите «Отмена», чтобы сбросить изменения'
+            }
+          },
+          remove: { tooltip: { text: 'Нажмите на объект, чтобы удалить' } }
+        }
+      }
+    };
+
+    // ---------- круглые маркеры вершин (вместо белых квадратов) ----------
+    // Размер 12 px, одинаковый и для мыши, и для сенсорного экрана
+    const vertexDot = new L.DivIcon({
+      iconSize: new L.Point(12, 12),
+      className: 'leaflet-div-icon leaflet-editing-icon vertex-dot'
+    });
+    L.Draw.Polyline.prototype.options.icon = vertexDot;        // при рисовании
+    L.Draw.Polyline.prototype.options.touchIcon = vertexDot;
+    if (L.Edit.PolyVerticesEdit) {                              // при редактировании
+      L.Edit.PolyVerticesEdit.prototype.options.icon = vertexDot;
+      L.Edit.PolyVerticesEdit.prototype.options.touchIcon = vertexDot;
+    }
 
     // ---------- карта ----------
-    const map = L.map('map').setView([54.9885, 73.3242], 12);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
+    const map = L.map('map', { zoomControl: false }).setView([54.9885, 73.3242], 12);
+
+    // Кнопки масштаба с русскими подсказками
+    L.control.zoom({ zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' }).addTo(map);
+
+    // Подпись в углу: обычный текст вместо значка по умолчанию
+    map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank">Leaflet</a>');
+
+    // Варианты подложек
+    const baseLayers = {
+      'Схема (OpenStreetMap)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; участники OpenStreetMap'
+      }),
+      'Спутник (Esri)': L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19, attribution: 'Снимки &copy; Esri'
+      })
+    };
+    baseLayers['Схема (OpenStreetMap)'].addTo(map);
+    L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
 
     const drawnItems = new L.FeatureGroup().addTo(map);
+
+    // Значок точки: цвет и картинка зависят от категории
+    function pinIcon(category) {
+      const color = COLORS[category] ?? '#3388ff';
+      const glyph = ICONS[category] ?? '📍';
+      return L.divIcon({
+        className: 'pin',
+        html: `<div class="pin-body" style="background:${color}"><span>${glyph}</span></div>`,
+        iconSize: [32, 40], iconAnchor: [16, 39], popupAnchor: [0, -36]
+      });
+    }
 
     map.addControl(new L.Control.Draw({
       edit: { featureGroup: drawnItems, remove: false },
       draw: {
         polyline: true,
         polygon: { showArea: false },
-        marker: true,
+        marker: { icon: pinIcon('Другое') },
         rectangle: false, circle: false, circlemarker: false
       }
     }));
@@ -107,7 +287,7 @@
       el.textContent = text;
       el.style.background = ok ? '#2e7d32' : '#c62828';
       el.style.display = 'block';
-      setTimeout(() => el.style.display = 'none', 4000);
+      setTimeout(() => el.style.display = 'none', ok ? 4000 : 8000);
     }
 
     function esc(s) {
@@ -115,7 +295,6 @@
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    // Сервер может отдать дату без 'Z' (SQLite), тогда считаем её UTC
     function fmtDate(d) {
       if (!d) return '—';
       const s = /Z|[+-]\d\d:\d\d$/.test(d) ? d : d + 'Z';
@@ -136,7 +315,7 @@
 
     const findLayer = id => drawnItems.getLayers().find(l => l.objData.id === id);
 
-    // ---------- списки категорий (форма, фильтр, слои) ----------
+    // ---------- списки категорий ----------
     function fillSelect(select, withAll) {
       select.innerHTML = (withAll ? '<option value="">Все</option>' : '') +
         CATEGORIES.map(c => `<option>${esc(c)}</option>`).join('');
@@ -147,7 +326,7 @@
     document.getElementById('layerList').innerHTML = CATEGORIES.map(c => `
       <label class="layer-row">
         <input type="checkbox" checked data-cat="${esc(c)}" onchange="toggleLayer(this)" />
-        <span class="dot" style="background:${COLORS[c]}"></span>${esc(c)}
+        <span class="dot" style="background:${COLORS[c]}"></span>${ICONS[c]} ${esc(c)}
       </label>`).join('');
 
     // ---------- загрузка и показ ----------
@@ -179,11 +358,13 @@
         const items = await api('/api/objects' + (qs ? '?' + qs : ''));
         drawnItems.clearLayers();
 
-        // Выключенные слои просто не рисуем
         const visible = items.filter(o => !hiddenLayers.has(o.category));
         visible.forEach(o => {
           const color = COLORS[o.category] ?? '#3388ff';
-          const layer = L.geoJSON(o.geometry, { style: () => ({ color }) }).getLayers()[0];
+          const layer = L.geoJSON(o.geometry, {
+            style: () => ({ color }),                                         // линии и полигоны
+            pointToLayer: (f, latlng) => L.marker(latlng, { icon: pinIcon(o.category) })  // точки
+          }).getLayers()[0];
           layer.objData = o;
           layer.bindPopup(() => popupHtml(layer.objData));
           drawnItems.addLayer(layer);
@@ -193,7 +374,8 @@
           `Показано объектов: ${visible.length}` +
           (visible.length !== items.length ? ` из ${items.length}` : '');
 
-        // После поиска и фильтрации подгоняем карту под найденное
+        updateFilterBadge();
+
         if (fit && visible.length > 0) {
           map.fitBounds(drawnItems.getBounds(), { maxZoom: 16, padding: [30, 30] });
         }
@@ -202,11 +384,26 @@
       }
     }
 
+    // ---------- показ и скрытие панели фильтров ----------
+    const filtersBox = document.getElementById('filters');
+    const filtersBtn = document.getElementById('filtersToggle');
+
+    function toggleFilters(open) {
+      filtersBox.classList.toggle('open', open);
+      filtersBtn.style.display = open ? 'none' : 'block';
+    }
+
+    // Красная точка на кнопке, если что-то отфильтровано, пока панель скрыта
+    function updateFilterBadge() {
+      const active = s_q.value.trim() || s_cat.value || s_type.value || hiddenLayers.size > 0;
+      filtersBtn.querySelector('.badge').style.display = active ? 'block' : 'none';
+    }
+
     // ---------- фильтры и слои ----------
     let searchTimer;
     s_q.addEventListener('input', () => {
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => loadObjects(true), 300);   // чтобы не слать запрос на каждую букву
+      searchTimer = setTimeout(() => loadObjects(true), 300);
     });
     s_cat.addEventListener('change', () => loadObjects(true));
     s_type.addEventListener('change', () => loadObjects(true));
@@ -227,23 +424,30 @@
       loadObjects(true);
     }
 
-    // ---------- форма ----------
+    // ---------- модальное окно ----------
+    const dlg = document.getElementById('dlg');
+
     function openForm(obj) {
       editingObj = obj;
-      document.getElementById('panelTitle').textContent =
+      document.getElementById('dlgTitle').textContent =
         obj ? 'Редактирование объекта' : 'Новый объект';
       f_code.value = obj?.code ?? '';
       f_name.value = obj?.name ?? '';
       f_category.value = obj?.category ?? CATEGORIES[0];
       f_description.value = obj?.description ?? '';
-      document.getElementById('panel').style.display = 'block';
+      dlg.showModal();          // открывает окно по центру с затемнением фона
+      f_code.focus();
     }
 
     function closeForm() {
-      document.getElementById('panel').style.display = 'none';
+      if (dlg.open) dlg.close();
+    }
+
+    // Окно закрылось (кнопкой или клавишей Esc): сбрасываем состояние
+    dlg.addEventListener('close', () => {
       pendingGeometry = null;
       editingObj = null;
-    }
+    });
 
     async function saveForm() {
       const body = {
@@ -253,14 +457,67 @@
         description: f_description.value.trim() || null,
         geometry: editingObj ? editingObj.geometry : pendingGeometry
       };
+      const id = editingObj?.id;
       try {
-        if (editingObj) await api(`/api/objects/${editingObj.id}`, 'PUT', body);
+        if (id) await api(`/api/objects/${id}`, 'PUT', body);
         else await api('/api/objects', 'POST', body);
         closeForm();
         showMsg('Сохранено');
         await loadObjects();
       } catch (e) {
+        // Окно остаётся открытым, чтобы можно было исправить данные
         showMsg('Не сохранено: ' + e.message, false);
+      }
+    }
+
+    // ---------- экспорт и импорт GeoJSON ----------
+    const MAX_IMPORT = 5 * 1024 * 1024;   // 5 МБ, как и на сервере
+
+    // Экспорт: браузер скачивает файл по ссылке. С фильтрами или без них.
+    function exportGeoJson(filtered) {
+      const qs = filtered ? buildQuery() : '';
+      const a = document.createElement('a');
+      a.href = '/api/objects/export' + (qs ? '?' + qs : '');
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function showImport(title, lines) {
+      document.getElementById('impTitle').textContent = title;
+      const list = document.getElementById('impList');
+      list.innerHTML = lines.map(l => `<li>${esc(l)}</li>`).join('');
+      list.style.display = lines.length ? 'block' : 'none';
+      document.getElementById('impDlg').showModal();
+    }
+
+    async function importFile(input) {
+      const file = input.files[0];
+      input.value = '';   // чтобы тот же файл можно было выбрать повторно
+      if (!file) return;
+
+      if (file.size > MAX_IMPORT) {
+        showImport('Импорт отклонён', ['Файл больше 5 МБ']);
+        return;
+      }
+      try {
+        const res = await fetch('/api/objects/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: await file.text()
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const lines = data?.errors ?? [data?.error ?? `Ошибка сервера (${res.status})`];
+          showImport(data?.errors ? data.error + '. Ни один объект не загружен.'
+                                  : 'Импорт отклонён', lines);
+          return;
+        }
+        showImport(`Импорт выполнен. Загружено объектов: ${data.imported}`, []);
+        await loadObjects(true);
+      } catch (e) {
+        showImport('Импорт не выполнен', [e.message]);
       }
     }
 
@@ -270,12 +527,30 @@
       openForm(findLayer(id).objData);
     }
 
-    async function removeObject(id) {
+    // Удаление: сначала открываем модальное окно, само удаление делает confirmDelete()
+    const delDlg = document.getElementById('delDlg');
+    let deletingId = null;
+
+    function removeObject(id) {
       const o = findLayer(id).objData;
-      if (!confirm(`Удалить объект «${o.name}» (${o.code})?`)) return;
+      deletingId = id;
+      document.getElementById('delText').textContent =
+        `Удалить объект «${o.name}» (${o.code})? Это действие нельзя отменить.`;
+      map.closePopup();
+      delDlg.showModal();
+    }
+
+    function closeDelete() {
+      if (delDlg.open) delDlg.close();
+    }
+
+    delDlg.addEventListener('close', () => { deletingId = null; });
+
+    async function confirmDelete() {
+      const id = deletingId;
+      closeDelete();
       try {
         await api(`/api/objects/${id}`, 'DELETE');
-        map.closePopup();
         showMsg('Удалено');
         await loadObjects();
       } catch (e) {

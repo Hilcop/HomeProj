@@ -1,0 +1,35 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3650, 54.9850] },
+      "properties": { "code": "OK-001", "name": "Корректная точка", "category": "Другое" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Polygon", "coordinates": [[[73.36, 54.98], [73.38, 54.99], [73.38, 54.98], [73.36, 54.99], [73.36, 54.98]]] },
+      "properties": { "code": "ZONE-005", "name": "Полигон «бантик» (самопересечение)", "category": "Территории" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "LineString", "coordinates": [[73.37, 54.98], [73.37, 54.98]] },
+      "properties": { "code": "ROAD-009", "name": "Линия из двух одинаковых точек", "category": "Транспорт" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [250, 54.98] },
+      "properties": { "code": "BAD-LON", "name": "Долгота вне диапазона", "category": "Другое" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Polygon", "coordinates": [[[73.36, 54.98], [73.38, 54.98], [73.38, 54.99], [73.36, 54.99]]] },
+      "properties": { "code": "RING-OPEN", "name": "Незамкнутый контур полигона", "category": "Территории" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.37, 54.99] },
+      "properties": { "code": "NO-NAME", "category": "Другое" }
+    }
+  ]
+}

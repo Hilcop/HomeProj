@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3500, 54.9800] },
+      "properties": { "code": "DUP-001", "name": "Первый объект с кодом DUP-001", "category": "Другое" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3600, 54.9810] },
+      "properties": { "code": "DUP-002", "name": "Объект с уникальным кодом", "category": "Другое" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [73.3700, 54.9820] },
+      "properties": { "code": "DUP-001", "name": "Второй объект с тем же кодом DUP-001", "category": "Другое" }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .                      # собрать образ по Dockerfile из этой папки
+    container_name: gis-practice
+    ports:
+      - "8080:8080"               # порт на компьютере : порт в контейнере
+    environment:
+      # Настройки берутся из окружения, а не из исходного кода.
+      # Двойное подчёркивание заменяет вложенность в appsettings.json:
+      # ConnectionStrings__Default = ConnectionStrings -> Default
+      ConnectionStrings__Default: "Data Source=/data/gis.db"
+    volumes:
+      - gis-data:/data            # файл базы хранится в томе и переживает перезапуск контейнера
+    restart: unless-stopped       # поднимать контейнер после перезагрузки сервера
+
+volumes:
+  gis-data:
