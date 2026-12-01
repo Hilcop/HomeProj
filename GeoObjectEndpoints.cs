@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -63,6 +64,29 @@ public static class GeoObjectEndpoints
             var fileName = $"objects-{DateTime.Now:yyyy-MM-dd-HHmm}.geojson";
             // Имя файла в ответе заставляет браузер скачать файл, а не показать его
             return Results.File(Encoding.UTF8.GetBytes(json), "application/geo+json", fileName);
+        });
+
+        // GET /api/objects/weather?lat=...&lon=... : прокси Google Weather API.
+        // Ключ хранится на сервере: appsettings.json GoogleWeather:ApiKey или env GOOGLE_WEATHER_API_KEY.
+        g.MapGet("/weather", async (double lat, double lon, IConfiguration config) =>
+        {
+            if (!double.IsFinite(lat) || !double.IsFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180)
+                return Results.BadRequest(new { error = "Координаты вне допустимого диапазона" });
+
+            var key = config["GoogleWeather:ApiKey"] ?? config["GOOGLE_WEATHER_API_KEY"];
+            if (string.IsNullOrWhiteSpace(key))
+                return Results.Problem("Не настроен Google Weather API key. Укажите GoogleWeather:ApiKey в конфигурации сервера.", statusCode: 503);
+
+            var url = "https://weather.googleapis.com/v1/currentConditions:lookup" +
+                $"?key={Uri.EscapeDataString(key)}&location.latitude={lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}" +
+                $"&location.longitude={lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}&languageCode=ru";
+            using var client = new HttpClient();
+            using var response = await client.GetAsync(url);
+            if (!response.IsSuccessStatusCode)
+                return Results.Problem("Google Weather API вернул ошибку: " + (int)response.StatusCode, statusCode: 502);
+
+            var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return Results.Ok(payload);
         });
 
         // POST /api/objects/import : загрузка FeatureCollection (тело запроса = текст файла)
