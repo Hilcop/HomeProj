@@ -168,6 +168,12 @@
   </dialog>
 
   <div id="msg"></div>
+  <canvas id="wx" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:900"></canvas>
+  <div id="wxInfo" title="Нажмите, чтобы включить или выключить эффект"
+      style="position:fixed;right:10px;bottom:30px;z-index:1000;background:#fff;padding:6px 10px;
+              border-radius:6px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer">
+    Погода…
+  </div>
 
   <script>
     // ---------- настройки ----------
@@ -280,6 +286,15 @@
       'Спутник (Esri)': L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         maxZoom: 19, attribution: 'Снимки &copy; Esri'
+      }),
+      'Google (схема)': L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+        maxZoom: 20, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '&copy; Google'
+      }),
+      'Google (спутник)': L.tileLayer('https://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+        maxZoom: 20, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '&copy; Google'
+      }),
+      'Google (гибрид)': L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+        maxZoom: 20, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '&copy; Google'
       })
     };
     baseLayers['Схема (OpenStreetMap)'].addTo(map);
@@ -401,6 +416,128 @@
       if (s_type.value) p.set('type', s_type.value);
       return p.toString();
     }
+        // ---------- погодный эффект на карте (Open-Meteo, без ключа) ----------
+    (function () {
+      const cv = document.getElementById('wx');
+      const ctx = cv.getContext('2d');
+      const info = document.getElementById('wxInfo');
+      let kind = 'clear', amount = 0, wind = 0, parts = [], flash = 0, enabled = true;
+
+      function resize() { cv.width = innerWidth; cv.height = innerHeight; }
+      addEventListener('resize', resize);
+      resize();
+
+      // Расшифровка кода погоды WMO в вид эффекта
+      function classify(code) {
+        if (code === 0) return { kind: 'clear', amount: 0, text: 'Ясно' };
+        if (code <= 2) return { kind: 'cloud', amount: 0.08, text: 'Малооблачно' };
+        if (code === 3) return { kind: 'cloud', amount: 0.2, text: 'Пасмурно' };
+        if (code === 45 || code === 48) return { kind: 'fog', amount: 0.4, text: 'Туман' };
+        if (code >= 51 && code <= 57) return { kind: 'rain', amount: 120, text: 'Морось' };
+        if (code === 61 || code === 80) return { kind: 'rain', amount: 250, text: 'Небольшой дождь' };
+        if (code === 63 || code === 81) return { kind: 'rain', amount: 400, text: 'Дождь' };
+        if (code === 65 || code === 66 || code === 67 || code === 82)
+          return { kind: 'rain', amount: 650, text: 'Сильный дождь' };
+        if (code === 71 || code === 77 || code === 85) return { kind: 'snow', amount: 150, text: 'Небольшой снег' };
+        if (code === 73) return { kind: 'snow', amount: 280, text: 'Снег' };
+        if (code === 75 || code === 86) return { kind: 'snow', amount: 450, text: 'Сильный снег' };
+        if (code >= 95) return { kind: 'storm', amount: 700, text: 'Гроза' };
+        return { kind: 'cloud', amount: 0.1, text: 'Облачно' };
+      }
+
+      function apply(code, temp, windKmh) {
+        const c = classify(code);
+        kind = c.kind;
+        amount = c.amount;
+        wind = Math.max(-6, Math.min(6, windKmh / 6));
+        parts = [];
+        const n = (kind === 'rain' || kind === 'snow' || kind === 'storm') ? amount : 0;
+        for (let i = 0; i < n; i++) {
+          parts.push({
+            x: Math.random() * cv.width, y: Math.random() * cv.height,
+            v: kind === 'snow' ? 0.8 + Math.random() * 1.5 : 10 + Math.random() * 10,
+            r: kind === 'snow' ? 1 + Math.random() * 2.5 : 0
+          });
+        }
+        const t = Math.round(temp);
+        info.textContent = `${c.text}, ${t > 0 ? '+' : ''}${t}°C`;
+      }
+
+      function frame() {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        if (enabled) {
+          if (kind === 'cloud') {
+            ctx.fillStyle = `rgba(70,80,90,${amount})`;
+            ctx.fillRect(0, 0, cv.width, cv.height);
+          } else if (kind === 'fog') {
+            ctx.fillStyle = `rgba(225,228,230,${amount})`;
+            ctx.fillRect(0, 0, cv.width, cv.height);
+          } else if (kind === 'rain' || kind === 'storm') {
+            ctx.fillStyle = 'rgba(40,50,70,0.15)';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+            ctx.strokeStyle = 'rgba(180,200,230,0.6)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            for (const p of parts) {
+              ctx.moveTo(p.x, p.y);
+              ctx.lineTo(p.x + wind * 1.5, p.y + p.v * 1.6);
+              p.y += p.v;
+              p.x += wind;
+              if (p.y > cv.height) { p.y = -20; p.x = Math.random() * cv.width; }
+              if (p.x > cv.width) p.x = 0;
+              if (p.x < 0) p.x = cv.width;
+            }
+            ctx.stroke();
+            if (kind === 'storm') {
+              if (flash <= 0 && Math.random() < 0.004) flash = 1;
+              if (flash > 0) {
+                ctx.fillStyle = `rgba(255,255,255,${flash * 0.5})`;
+                ctx.fillRect(0, 0, cv.width, cv.height);
+                flash -= 0.08;
+              }
+            }
+          } else if (kind === 'snow') {
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            for (const p of parts) {
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+              ctx.fill();
+              p.y += p.v;
+              p.x += wind * 0.3 + Math.sin(p.y / 30) * 0.4;
+              if (p.y > cv.height) { p.y = -5; p.x = Math.random() * cv.width; }
+              if (p.x > cv.width) p.x = 0;
+              if (p.x < 0) p.x = cv.width;
+            }
+          }
+        }
+        requestAnimationFrame(frame);
+      }
+      frame();
+
+      async function loadWeather() {
+        const c = map.getCenter();
+        const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + c.lat.toFixed(3) +
+          '&longitude=' + c.lng.toFixed(3) +
+          '&current=temperature_2m,weather_code,wind_speed_10m&wind_speed_unit=kmh';
+        try {
+          const r = await fetch(url);
+          const d = (await r.json()).current;
+          apply(d.weather_code, d.temperature_2m, d.wind_speed_10m);
+        } catch (e) {
+          info.textContent = 'Погода недоступна';
+        }
+      }
+
+      info.addEventListener('click', () => { enabled = !enabled; info.style.opacity = enabled ? 1 : 0.5; });
+
+      let wxTimer;
+      map.on('moveend', () => { clearTimeout(wxTimer); wxTimer = setTimeout(loadWeather, 2000); });
+      setInterval(loadWeather, 15 * 60 * 1000);   // обновление раз в 15 минут
+      loadWeather();
+
+      // Для проверки: в консоли браузера выполните wxTest(65) (дождь), wxTest(73) (снег), wxTest(95) (гроза), wxTest(45) (туман)
+      window.wxTest = code => apply(code, 0, 10);
+    })();
 
     async function loadObjects(fit = false) {
       try {
