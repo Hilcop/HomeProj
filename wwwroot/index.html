@@ -78,10 +78,45 @@
       background: #fff; border: 3px solid #1976d2;
       box-shadow: 0 1px 4px rgba(0,0,0,.5);
     }
+  
+    /* Авторизация и аккаунт */
+    #authGate { position:fixed; inset:0; z-index:20000; display:flex; align-items:center; justify-content:center; background:rgba(18,28,40,.72); }
+    #authGate[hidden] { display:none; }
+    #authCard { width:min(360px, calc(100vw - 36px)); box-sizing:border-box; background:#fff; border-radius:12px; padding:24px; box-shadow:0 12px 40px rgba(0,0,0,.35); }
+    #authCard h2 { margin:0 0 8px; }
+    #authCard p { color:#555; font-size:14px; line-height:1.45; }
+    #authCard label { display:block; margin-top:12px; font-size:13px; }
+    #authCard input { width:100%; box-sizing:border-box; margin-top:4px; padding:9px; font:inherit; }
+    #authCard button { margin-top:16px; padding:8px 12px; }
+    #authError { color:#b71c1c; font-size:13px; min-height:18px; margin-top:8px; }
+    #accountBar { position:fixed; z-index:1200; bottom:72px; right:10px; left:auto; display:none; align-items:center; gap:7px; background:#fff; padding:7px 10px; border-radius:7px; box-shadow:0 2px 8px rgba(0,0,0,.25); font-size:13px; }
+    #accountBar button { cursor:pointer; }
+    #userList { max-height:220px; overflow:auto; margin:12px 0; }
+    #userList table { width:100%; font-size:13px; border-collapse:collapse; }
+    #userList td, #userList th { padding:5px; border-bottom:1px solid #ddd; text-align:left; }
+    #userList select { width:auto; }
+
   </style>
 </head>
 <body>
   <div id="map"></div>
+  <div id="authGate">
+    <section id="authCard">
+      <h2 id="authTitle">Вход</h2>
+      <p id="authHint">Войдите, чтобы открыть карту.</p>
+      <form id="authForm">
+        <label>Логин<input id="authUsername" autocomplete="username" minlength="3" maxlength="80" required /></label>
+        <label>Пароль<input id="authPassword" type="password" autocomplete="current-password" minlength="10" required /></label>
+        <button id="authSubmit" type="submit"><b>Войти</b></button>
+      </form>
+      <div id="authError"></div>
+    </section>
+  </div>
+  <div id="accountBar">
+    <span id="accountLabel"></span>
+    <button id="usersButton" onclick="openUsers()" style="display:none">Пользователи</button>
+    <button onclick="logout()">Выйти</button>
+  </div>
   <div id="weatherFx" aria-hidden="true"></div>
   <div id="weatherInfo"></div>
 
@@ -119,7 +154,7 @@
     <div class="btns" style="justify-content:flex-start; flex-wrap:wrap; margin-top:8px">
       <button onclick="exportGeoJson(false)" title="Выгрузить все объекты">Экспорт: все</button>
       <button onclick="exportGeoJson(true)" title="Выгрузить объекты, отобранные поиском и фильтрами">Экспорт: по фильтрам</button>
-      <button onclick="impFile.click()" title="Загрузить объекты из файла GeoJSON">Импорт</button>
+      <button id="importBtn" onclick="impFile.click()" title="Загрузить объекты из файла GeoJSON">Импорт</button>
     </div>
     <input type="file" id="impFile" accept=".geojson,.json" hidden onchange="importFile(this)" />
   </div>
@@ -167,6 +202,20 @@
     <div class="btns"><button onclick="impDlg.close()"><b>Закрыть</b></button></div>
   </dialog>
 
+  <dialog id="usersDlg" style="width:min(560px, calc(100vw - 32px))">
+    <h3>Пользователи</h3>
+    <div id="userList">Загрузка…</div>
+    <hr />
+    <h4>Добавить пользователя</h4>
+    <form id="createUserForm">
+      <label>Логин<input id="newUsername" minlength="3" maxlength="80" required /></label>
+      <label>Пароль (не менее 10 символов)<input id="newPassword" type="password" minlength="10" required /></label>
+      <label>Роль<select id="newRole"><option value="Viewer">Просмотр</option><option value="Editor">Редактирование</option></select></label>
+      <div class="btns"><button type="button" onclick="usersDlg.close()">Закрыть</button><button type="submit"><b>Создать</b></button></div>
+    </form>
+    <div id="usersError" style="color:#b71c1c;font-size:13px"></div>
+  </dialog>
+
   <div id="msg"></div>
   <canvas id="wx" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:900"></canvas>
   <div id="wxInfo" title="Нажмите, чтобы включить или выключить эффект"
@@ -190,6 +239,7 @@
       Polygon: 'Полигон', MultiPolygon: 'Полигоны'
     };
     const hiddenLayers = new Set();
+    let currentUser = null;
 
     // ---------- русский язык для панели рисования ----------
     L.drawLocal = {
@@ -333,7 +383,7 @@
       });
     }
 
-    map.addControl(new L.Control.Draw({
+    const drawControl = new L.Control.Draw({
       edit: { featureGroup: drawnItems, remove: false },
       draw: {
         polyline: true,
@@ -341,7 +391,8 @@
         marker: { icon: pinIcon('Другое') },
         rectangle: false, circle: false, circlemarker: false
       }
-    }));
+    });
+    // Панель рисования добавляется только после входа пользователя с ролью «Редактирование».
 
     let pendingGeometry = null;
     let editingObj = null;
@@ -368,12 +419,17 @@
 
     async function api(url, method = 'GET', body) {
       const res = await fetch(url, {
+        credentials: 'same-origin',
         method,
         headers: body ? { 'Content-Type': 'application/json' } : {},
         body: body ? JSON.stringify(body) : undefined
       });
       if (res.status === 204) return null;
       const data = await res.json().catch(() => null);
+      if (res.status === 401 && currentUser) {
+        currentUser = null;
+        showAuth('login', 'Сессия завершилась. Войдите снова.');
+      }
       if (!res.ok) throw new Error(data?.error ?? `Ошибка сервера (${res.status})`);
       return data;
     }
@@ -403,9 +459,10 @@
         Тип: ${esc(type)}<br>
         ${o.description ? 'Описание: ' + esc(o.description) + '<br>' : ''}
         <small>Создан: ${fmtDate(o.createdAt)}<br>
-        Изменён: ${fmtDate(o.updatedAt)}</small><br>
-        <button onclick="startEdit(${o.id})">Изменить</button>
-        <button onclick="removeObject(${o.id})">Удалить</button>`;
+        Изменён: ${fmtDate(o.updatedAt)}<br>
+        Кто изменил: ${esc(o.updatedBy || '—')}</small><br>
+        ${currentUser?.role === 'Editor' ? `<button onclick="startEdit(${o.id})">Изменить</button>
+        <button onclick="removeObject(${o.id})">Удалить</button>` : ''}`;
     }
 
     function buildQuery() {
@@ -637,6 +694,7 @@
     });
 
     async function saveForm() {
+      if (currentUser?.role !== 'Editor') { showMsg('Недостаточно прав для редактирования', false); return; }
       const body = {
         code: f_code.value.trim(),
         name: f_name.value.trim(),
@@ -702,6 +760,7 @@
     });
 
     async function importFile(input) {
+      if (currentUser?.role !== 'Editor') { input.value = ''; showMsg('Импорт доступен только для роли «Редактирование»', false); return; }
       const file = input.files[0];
       input.value = '';   // чтобы тот же файл можно было выбрать повторно
       if (!file) return;
@@ -857,6 +916,7 @@
 
     // ---------- действия ----------
     function startEdit(id) {
+      if (currentUser?.role !== 'Editor') { showMsg('Недостаточно прав для редактирования', false); return; }
       map.closePopup();
       openForm(findLayer(id).objData);
     }
@@ -866,6 +926,7 @@
     let deletingId = null;
 
     function removeObject(id) {
+      if (currentUser?.role !== 'Editor') { showMsg('Недостаточно прав для удаления', false); return; }
       const o = findLayer(id).objData;
       deletingId = id;
       document.getElementById('delText').textContent =
@@ -881,6 +942,7 @@
     delDlg.addEventListener('close', () => { deletingId = null; });
 
     async function confirmDelete() {
+      if (currentUser?.role !== 'Editor') { closeDelete(); showMsg('Недостаточно прав для удаления', false); return; }
       const id = deletingId;
       closeDelete();
       try {
@@ -893,11 +955,13 @@
     }
 
     map.on(L.Draw.Event.CREATED, e => {
+      if (currentUser?.role !== 'Editor') return;
       pendingGeometry = e.layer.toGeoJSON().geometry;
       openForm(null);
     });
 
     map.on(L.Draw.Event.EDITED, async e => {
+      if (currentUser?.role !== 'Editor') { showMsg('Недостаточно прав для редактирования', false); return; }
       for (const layer of e.layers.getLayers()) {
         const o = layer.objData;
         try {
@@ -911,7 +975,104 @@
       await loadObjects();
     });
 
-    loadObjects();
+    // ---------- авторизация, роли, пользователи и история ----------
+    const authGate = document.getElementById('authGate');
+    const authForm = document.getElementById('authForm');
+    let authMode = 'login';
+
+    function showAuth(mode, message = '') {
+      authMode = mode;
+      authGate.hidden = false;
+      document.getElementById('authTitle').textContent = mode === 'setup' ? 'Первоначальная настройка' : 'Вход';
+      document.getElementById('authHint').textContent = mode === 'setup'
+        ? 'Создайте первую учётную запись администратора. Она получит роль «Редактирование».'
+        : 'Войдите в систему, чтобы просматривать карту и работать с объектами.';
+      document.getElementById('authSubmit').innerHTML = mode === 'setup' ? '<b>Создать администратора</b>' : '<b>Войти</b>';
+      document.getElementById('authPassword').autocomplete = mode === 'setup' ? 'new-password' : 'current-password';
+      document.getElementById('authError').textContent = message;
+      document.getElementById('accountBar').style.display = 'none';
+    }
+
+    function applyUser(user) {
+      currentUser = user;
+      authGate.hidden = true;
+      document.getElementById('accountBar').style.display = 'flex';
+      document.getElementById('accountLabel').textContent = `${user.username} · ${user.role === 'Editor' ? 'Редактирование' : 'Просмотр'}`;
+      const editor = user.role === 'Editor';
+      document.getElementById('usersButton').style.display = editor ? 'inline-block' : 'none';
+      document.getElementById('importBtn')?.style.setProperty('display', editor ? '' : 'none');
+      if (editor) { if (!drawControl._map) map.addControl(drawControl); }
+      else if (drawControl._map) map.removeControl(drawControl);
+      loadObjects(true);
+    }
+
+    authForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const username = document.getElementById('authUsername').value.trim();
+      const password = document.getElementById('authPassword').value;
+      const error = document.getElementById('authError');
+      error.textContent = '';
+      try {
+        const user = await api(authMode === 'setup' ? '/api/auth/setup' : '/api/auth/login', 'POST', { username, password });
+        document.getElementById('authPassword').value = '';
+        applyUser(user);
+      } catch (e) { error.textContent = e.message; }
+    });
+
+    async function initializeAuth() {
+      try {
+        const status = await api('/api/auth/status');
+        if (status.setupRequired) showAuth('setup');
+        else if (status.authenticated) applyUser({ username: status.username, role: status.role });
+        else showAuth('login');
+      } catch (e) { showAuth('login', 'Не удалось проверить вход: ' + e.message); }
+    }
+
+    async function logout() {
+      try { await api('/api/auth/logout', 'POST'); }
+      catch (e) { /* если сессия уже закончилась, всё равно показываем форму входа */ }
+      currentUser = null;
+      showAuth('login');
+    }
+
+    async function openUsers() {
+      if (currentUser?.role !== 'Editor') return;
+      document.getElementById('usersError').textContent = '';
+      document.getElementById('usersDlg').showModal();
+      await loadUsers();
+    }
+
+    async function loadUsers() {
+      const host = document.getElementById('userList');
+      try {
+        const users = await api('/api/auth/users');
+        host.innerHTML = `<table><thead><tr><th>Логин</th><th>Роль</th><th>Создан</th></tr></thead><tbody>${users.map(u =>
+          `<tr><td>${esc(u.username)}</td><td><select onchange="changeRole(${u.id},this.value)"><option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Просмотр</option><option value="Editor" ${u.role === 'Editor' ? 'selected' : ''}>Редактирование</option></select></td><td>${esc(fmtDate(u.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+      } catch (e) { host.textContent = e.message; }
+    }
+
+    async function changeRole(id, role) {
+      try { await api(`/api/auth/users/${id}/role`, 'PUT', { role }); await loadUsers(); }
+      catch (e) { document.getElementById('usersError').textContent = e.message; await loadUsers(); }
+    }
+
+    document.getElementById('createUserForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const error = document.getElementById('usersError'); error.textContent = '';
+      try {
+        await api('/api/auth/users', 'POST', {
+          username: document.getElementById('newUsername').value.trim(),
+          password: document.getElementById('newPassword').value,
+          role: document.getElementById('newRole').value
+        });
+        document.getElementById('newUsername').value = '';
+        document.getElementById('newPassword').value = '';
+        await loadUsers();
+        showMsg('Пользователь создан');
+      } catch (e) { error.textContent = e.message; }
+    });
+
+    initializeAuth();
   </script>
 </body>
 </html>

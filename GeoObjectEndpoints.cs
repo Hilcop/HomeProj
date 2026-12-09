@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using NetTopologySuite.Operation.Valid;   // IsValidOp: проверка геометрии
@@ -29,7 +30,7 @@ public static class GeoObjectEndpoints
 
     public static void MapGeoObjects(this WebApplication app)
     {
-        var g = app.MapGroup("/api/objects");
+        var g = app.MapGroup("/api/objects").RequireAuthorization();
 
         // GET /api/objects?q=...&category=...&type=point|line|polygon : список объектов
         g.MapGet("/", async (AppDbContext db, string? q, string? category, string? type) =>
@@ -90,7 +91,7 @@ public static class GeoObjectEndpoints
         });
 
         // POST /api/objects/import : загрузка FeatureCollection (тело запроса = текст файла)
-        g.MapPost("/import", async (HttpRequest req, AppDbContext db) =>
+        g.MapPost("/import", async (HttpRequest req, AppDbContext db, ClaimsPrincipal user) =>
         {
             // Ограничение размера: сначала по заголовку, потом по реальному объёму данных
             if (req.ContentLength > MaxImportBytes)
@@ -170,7 +171,7 @@ public static class GeoObjectEndpoints
                         {
                             Code = code!, Name = name!, Category = category!,
                             Description = Prop(f, "description"),
-                            Geometry = geometry!, CreatedAt = now, UpdatedAt = now
+                            Geometry = geometry!, CreatedAt = now, UpdatedAt = now, UpdatedBy = user.Identity?.Name
                         });
                 }
 
@@ -193,14 +194,14 @@ public static class GeoObjectEndpoints
                 await db.SaveChangesAsync();
                 return Results.Ok(new { imported = toAdd.Count });
             }
-        });
+        }).RequireAuthorization("EditorOnly");
 
         g.MapGet("/{id:int}", async (int id, AppDbContext db) =>
             await db.GeoObjects.FindAsync(id) is { } o
                 ? Results.Ok(ToDto(o))
                 : Results.NotFound(new { error = "Объект не найден" }));
 
-        g.MapPost("/", async (GeoObjectDto dto, AppDbContext db) =>
+        g.MapPost("/", async (GeoObjectDto dto, AppDbContext db, ClaimsPrincipal user) =>
         {
             var error = Validate(dto, out var geometry);
             if (error is not null) return Results.BadRequest(new { error });
@@ -218,14 +219,15 @@ public static class GeoObjectEndpoints
                 Description = dto.Description,
                 Geometry = geometry!,
                 CreatedAt = now,
-                UpdatedAt = now
+                UpdatedAt = now,
+                UpdatedBy = user.Identity?.Name
             };
             db.GeoObjects.Add(entity);
             await db.SaveChangesAsync();
             return Results.Created($"/api/objects/{entity.Id}", ToDto(entity));
-        });
+        }).RequireAuthorization("EditorOnly");
 
-        g.MapPut("/{id:int}", async (int id, GeoObjectDto dto, AppDbContext db) =>
+        g.MapPut("/{id:int}", async (int id, GeoObjectDto dto, AppDbContext db, ClaimsPrincipal user) =>
         {
             var entity = await db.GeoObjects.FindAsync(id);
             if (entity is null) return Results.NotFound(new { error = "Объект не найден" });
@@ -243,9 +245,10 @@ public static class GeoObjectEndpoints
             entity.Description = dto.Description;
             entity.Geometry = geometry!;
             entity.UpdatedAt = DateTime.UtcNow;
+            entity.UpdatedBy = user.Identity?.Name;
             await db.SaveChangesAsync();
             return Results.Ok(ToDto(entity));
-        });
+        }).RequireAuthorization("EditorOnly");
 
         g.MapDelete("/{id:int}", async (int id, AppDbContext db) =>
         {
@@ -254,7 +257,7 @@ public static class GeoObjectEndpoints
             db.GeoObjects.Remove(entity);
             await db.SaveChangesAsync();
             return Results.NoContent();
-        });
+        }).RequireAuthorization("EditorOnly");
     }
 
     // Загрузка объектов с поиском и фильтрами (общая для списка и экспорта).
@@ -391,5 +394,5 @@ public static class GeoObjectEndpoints
     // Сущность из БД -> DTO для браузера
     static GeoObjectDto ToDto(GeoObject o) =>
         new(o.Id, o.Code, o.Name, o.Category, o.Description,
-            ToGeometryElement(o.Geometry), o.CreatedAt, o.UpdatedAt);
+            ToGeometryElement(o.Geometry), o.CreatedAt, o.UpdatedAt, o.UpdatedBy);
 }

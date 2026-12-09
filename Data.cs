@@ -14,19 +14,21 @@ public class GeoObject
     public Geometry Geometry { get; set; } = null!;
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
 }
 
 // То, что ходит между браузером и сервером
 public record GeoObjectDto(
     int? Id, string Code, string Name, string Category,
     string? Description, JsonElement Geometry,
-    DateTime? CreatedAt, DateTime? UpdatedAt);
+    DateTime? CreatedAt, DateTime? UpdatedAt, string? UpdatedBy);
 
 public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
     public DbSet<GeoObject> GeoObjects => Set<GeoObject>();
+    public DbSet<AppUser> Users => Set<AppUser>();
 
     static Geometry ReadWkt(string wkt)
 {
@@ -41,6 +43,13 @@ protected override void OnModelCreating(ModelBuilder b)
         g => new WKTWriter().Write(g),
         s => ReadWkt(s));
 
+    b.Entity<AppUser>(e =>
+    {
+        e.ToTable("Users");
+        e.HasIndex(x => x.Username).IsUnique();
+        e.Property(x => x.Username).HasMaxLength(80);
+        e.Property(x => x.Role).HasMaxLength(20);
+    });
     b.Entity<GeoObject>(e =>
     {
         e.HasIndex(x => x.Code).IsUnique();
@@ -50,3 +59,17 @@ protected override void OnModelCreating(ModelBuilder b)
     });
 }
 }
+
+public class AppUser
+{
+    public int Id { get; set; }
+    public string Username { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public string Role { get; set; } = "Viewer";
+    public DateTime CreatedAt { get; set; }
+}
+
+public record LoginRequest(string Username, string Password);
+public record SetupRequest(string Username, string Password);
+public record CreateUserRequest(string Username, string Password, string Role);
+public record SetRoleRequest(string Role);
