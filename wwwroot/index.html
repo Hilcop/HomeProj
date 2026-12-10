@@ -109,7 +109,10 @@
         <label>Пароль<input id="authPassword" type="password" autocomplete="current-password" minlength="10" required /></label>
         <button id="authSubmit" type="submit"><b>Войти</b></button>
       </form>
-      <div id="authError"></div>
+      <div id="authSwitch" style="margin-top:12px;font-size:14px;">
+        Нет аккаунта? <button type="button" id="showRegister" style="margin:0;padding:0;border:0;background:none;color:#1565c0;text-decoration:underline;cursor:pointer;">Зарегистрироваться</button>
+      </div>
+      <div id="authError" role="alert" aria-live="polite"></div>
     </section>
   </div>
   <div id="accountBar">
@@ -983,15 +986,28 @@
     function showAuth(mode, message = '') {
       authMode = mode;
       authGate.hidden = false;
-      document.getElementById('authTitle').textContent = mode === 'setup' ? 'Первоначальная настройка' : 'Вход';
-      document.getElementById('authHint').textContent = mode === 'setup'
+      const firstSetup = mode === 'setup';
+      const registering = mode === 'register';
+      document.getElementById('authTitle').textContent = firstSetup ? 'Первоначальная настройка' : registering ? 'Регистрация' : 'Вход';
+      document.getElementById('authHint').textContent = firstSetup
         ? 'Создайте первую учётную запись администратора. Она получит роль «Редактирование».'
-        : 'Войдите в систему, чтобы просматривать карту и работать с объектами.';
-      document.getElementById('authSubmit').innerHTML = mode === 'setup' ? '<b>Создать администратора</b>' : '<b>Войти</b>';
-      document.getElementById('authPassword').autocomplete = mode === 'setup' ? 'new-password' : 'current-password';
+        : registering
+          ? 'Создайте аккаунт. После регистрации вы получите роль «Просмотр».'
+          : 'Войдите в систему, чтобы просматривать карту и работать с объектами.';
+      document.getElementById('authSubmit').innerHTML = firstSetup ? '<b>Создать администратора</b>' : registering ? '<b>Зарегистрироваться</b>' : '<b>Войти</b>';
+      document.getElementById('authPassword').autocomplete = (firstSetup || registering) ? 'new-password' : 'current-password';
+      document.getElementById('authSwitch').style.display = firstSetup ? 'none' : '';
+      document.getElementById('authSwitch').innerHTML = registering
+        ? 'Уже есть аккаунт? <button type="button" id="showLogin" style="margin:0;padding:0;border:0;background:none;color:#1565c0;text-decoration:underline;cursor:pointer;">Войти</button>'
+        : 'Нет аккаунта? <button type="button" id="showRegister" style="margin:0;padding:0;border:0;background:none;color:#1565c0;text-decoration:underline;cursor:pointer;">Зарегистрироваться</button>';
       document.getElementById('authError').textContent = message;
       document.getElementById('accountBar').style.display = 'none';
     }
+
+    document.addEventListener('click', event => {
+      if (event.target.id === 'showRegister') showAuth('register');
+      if (event.target.id === 'showLogin') showAuth('login');
+    });
 
     function applyUser(user) {
       currentUser = user;
@@ -1013,7 +1029,8 @@
       const error = document.getElementById('authError');
       error.textContent = '';
       try {
-        const user = await api(authMode === 'setup' ? '/api/auth/setup' : '/api/auth/login', 'POST', { username, password });
+        const endpoint = authMode === 'setup' ? '/api/auth/setup' : authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const user = await api(endpoint, 'POST', { username, password });
         document.getElementById('authPassword').value = '';
         applyUser(user);
       } catch (e) { error.textContent = e.message; }

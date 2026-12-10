@@ -43,11 +43,45 @@ public static class AuthEndpoints
             return Results.Ok(new { username = user.Username, role = user.Role });
         });
 
+        auth.MapPost("/register", async (SetupRequest request, AppDbContext db, HttpContext context) =>
+        {
+            // Самостоятельная регистрация доступна только после создания первого администратора.
+            if (!await db.Users.AnyAsync())
+                return Results.Conflict(new { error = "Сначала необходимо создать первую учётную запись администратора" });
+
+            var validation = ValidateCredentials(request.Username, request.Password);
+            if (validation is not null) return Results.BadRequest(new { error = validation });
+
+            var username = request.Username.Trim();
+            if (await db.Users.AnyAsync(x => x.Username.ToLower() == username.ToLower()))
+                return Results.Conflict(new { error = "Пользователь с таким логином уже существует" });
+
+            var user = new AppUser
+            {
+                Username = username,
+                PasswordHash = PasswordUtil.Hash(request.Password),
+                Role = "Viewer",
+                CreatedAt = DateTime.UtcNow
+            };
+            db.Users.Add(user);
+            try { await db.SaveChangesAsync(); }
+            catch (DbUpdateException)
+            {
+                return Results.Conflict(new { error = "Пользователь с таким логином уже существует" });
+            }
+
+            await SignIn(context, user);
+            return Results.Ok(new { username = user.Username, role = user.Role });
+        });
+
         auth.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext context) =>
         {
-            var user = await db.Users.FirstOrDefaultAsync(x => x.Username.ToLower() == request.Username.Trim().ToLower());
-            if (user is null || !PasswordUtil.Verify(request.Password, user.PasswordHash))
-                return Results.Json(new { error = "Неверный логин или пароль" }, statusCode: 401);
+            var username = request.Username?.Trim() ?? "";
+            var user = await db.Users.FirstOrDefaultAsync(x => x.Username.ToLower() == username.ToLower());
+            if (user is null)
+                return Results.Json(new { error = "Пользователь не найден. Проверьте логин или зарегистрируйтесь." }, statusCode: 401);
+            if (!PasswordUtil.Verify(request.Password ?? "", user.PasswordHash))
+                return Results.Json(new { error = "Неверный пароль. Попробуйте ещё раз." }, statusCode: 401);
             await SignIn(context, user);
             return Results.Ok(new { username = user.Username, role = user.Role });
         });
